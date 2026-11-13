@@ -296,6 +296,14 @@ void UnpackResidues(BitReader& r, DCRTPoly& p, Format format) {
 	}
 }
 
+/// A polynomial over the first `limbs` towers of `params` with no values allocated: the
+/// template a node keeps for the messages it unpacks (their towers are set one by one).
+DCRTPoly EmptyLike(const std::shared_ptr<DCRTPoly::Params>& params, uint32_t limbs) {
+	DCRTPoly full(params, Format::EVALUATION, true);
+	full.DropLastElements(full.GetNumOfElements() - limbs);
+	return DCRTPoly(full.GetParams(), Format::EVALUATION, false);
+}
+
 /// The uniform part a of uplink ciphertext `index`, expanded from the 32-byte seed with
 /// AES-256-CTR (IV = ciphertext index, tower index) and rejection-sampled mod q_i. It is
 /// drawn directly in EVALUATION format (uniform there too), so it needs no NTT.
@@ -621,7 +629,7 @@ class PassengerNode : public EndZoneNode {
 public:
 	PassengerNode(ipcei::Recorder& rec, CryptoContext<DCRTPoly> cc, const Config& cfg, const Provisioning& prov,
 			const zk::AdscSetup& adsc)
-		: EndZoneNode(rec, Zone::Passenger, cc, cfg, prov, adsc) {
+		: EndZoneNode(rec, Zone::Passenger, cc, cfg, prov, adsc), like1_(EmptyLike(params_, 1)) {
 		const uint64_t t = cfg_.t;
 		for (uint64_t alpha : prov_.alpha) {
 			std::vector<uint64_t> L(kPoints);
@@ -668,8 +676,10 @@ private:
 	Ciphertext<DCRTPoly> Unpack(const Bytes& wire) {
 		const uint32_t limbs = GetU32(wire, kDownlinkHeader);
 		const int drop = (int)GetU32(wire, kDownlinkHeader + 4);
-		DCRTPoly like(params_, Format::EVALUATION, true);
-		like.DropLastElements(like.GetNumOfElements() - limbs);
+		// one limb (the compressed downlink): the template kept since the constructor, not the
+		// whole chain allocated, zeroed and cut for every message
+		DCRTPoly like = limbs == 1 ? like1_ : DCRTPoly(params_, Format::EVALUATION, true);
+		if (limbs != 1) like.DropLastElements(like.GetNumOfElements() - limbs);
 		BitReader r(wire, kDownlinkHeader + 8);
 		std::vector<DCRTPoly> cv;
 		for (int e = 0; e < 2; ++e) {
@@ -753,6 +763,7 @@ private:
 
 	std::vector<std::vector<uint64_t>> lagrange_;  // L_j(alpha_m)
 	double noise_margin_ = 1e9;
+	const DCRTPoly like1_;  // one-limb downlink template (EmptyLike)
 };
 
 // ---------------------------------------------------------------- central node

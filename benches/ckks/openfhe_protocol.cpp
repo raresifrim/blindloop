@@ -136,6 +136,14 @@ Bytes Serialize(const T& obj) {
 	return Bytes(s.begin(), s.end());
 }
 
+/// A polynomial over the first `limbs` towers of `params` with no values allocated: the
+/// template a node keeps for the messages it unpacks (their towers are set one by one).
+DCRTPoly EmptyLike(const std::shared_ptr<DCRTPoly::Params>& params, uint32_t limbs) {
+	DCRTPoly full(params, Format::EVALUATION, true);
+	full.DropLastElements(full.GetNumOfElements() - limbs);
+	return DCRTPoly(full.GetParams(), Format::EVALUATION, false);
+}
+
 /// Bit-packs the RNS residues of `p` (any format), tower i at ceil(log2 q_i) bits.
 void PackPoly(const DCRTPoly& p, Bytes& out) {
 	ck::BitWriter w(out);
@@ -276,7 +284,8 @@ class PassengerNode : public EndZoneNode {
 public:
 	PassengerNode(ipcei::Recorder& rec, CryptoContext<DCRTPoly> cc, const Config& cfg, const Provisioning& prov,
 			const zk::AdscSetup& adsc)
-		: EndZoneNode(rec, Zone::Passenger, cc, cfg, prov, adsc), checker_(prov.mac, cfg.mac_tol) {}
+		: EndZoneNode(rec, Zone::Passenger, cc, cfg, prov, adsc), checker_(prov.mac, cfg.mac_tol),
+		  like_(EmptyLike(params_, DownlinkLimbs(cc_))) {}
 
 	double cmd_dev() const { return cmd_dev_; }
 	double tag_dev() const { return tag_dev_; }
@@ -307,9 +316,8 @@ private:
 		const int drop = (int)ck::GetU32(wire, pos);
 		const double sf = ck::GetF64(wire, pos + 4);
 		const uint32_t level = ck::GetU32(wire, pos + 12);
-		const uint32_t limbs = DownlinkLimbs(cc_);
-		DCRTPoly like(params_, Format::EVALUATION, true);
-		like.DropLastElements(like.GetNumOfElements() - limbs);
+		const DCRTPoly& like = like_;  // kept since the constructor: no chain allocated, zeroed and cut per message
+		const uint32_t limbs = (uint32_t)like.GetNumOfElements();
 		ck::BitReader r(wire, pos + 16);
 		std::vector<uint64_t> v(like.GetRingDimension());
 		std::vector<DCRTPoly> cv;
@@ -341,6 +349,7 @@ private:
 	}
 
 	ck::TagChecker checker_;
+	const DCRTPoly like_;  // downlink template, DownlinkLimbs towers (EmptyLike)
 	double cmd_dev_ = 0, tag_dev_ = 0;
 };
 
