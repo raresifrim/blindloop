@@ -583,6 +583,7 @@ public:
 		});
 		const bool adsc_ok = timed("adsc_verify", [&] { return adsc_[zi]->Verify(up.adsc); });
 		accepted_[zi] = sig_ok && adsc_ok;
+		if (up.bytes.size() < want) throw std::runtime_error("truncated message");  // decompress reads `want` bytes
 
 		std::vector<Ciphertext> y(nv);
 		timed("decompress", [&] {
@@ -815,5 +816,7 @@ int main(int argc, char** argv) {
 	ipcei::Report report(rec, "bfv_seal", "SEAL " SEAL_VERSION, "BFV");
 	report.Print();
 	if (!opts.json.empty()) report.WriteJson(opts.json);
-	return 0;
+	int correct = 0;
+	for (bool b : rec.correct()) correct += b;
+	return correct == (int)rec.correct().size() ? 0 : 1;
 }

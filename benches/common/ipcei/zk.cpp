@@ -310,7 +310,7 @@ struct AdscVerifier::Impl {
 	const AdscSetup::Impl& setup;
 	r1cs_gg_ppzkadscsnark_processed_verification_key<EcPP> pvk;
 	r1cs_gg_ppzkadscsnark_commitment<EcPP> previous_commitment;
-	uint16_t message_count = 0;
+	size_t message_count = 0;  // accepted proofs
 	explicit Impl(const AdscSetup::Impl& s) : setup(s) {}
 };
 AdscVerifier::AdscVerifier(const AdscSetup& setup) : impl_(new Impl(*setup.impl)) {
@@ -320,10 +320,13 @@ AdscVerifier::AdscVerifier(const AdscSetup& setup) : impl_(new Impl(*setup.impl)
 AdscVerifier::~AdscVerifier() = default;
 
 bool AdscVerifier::Verify(const AdscMessage& m) {
-	const uint16_t mc = impl_->message_count++;
+	const size_t mc = impl_->message_count;
 	const bool ok = r1cs_gg_ppzkadscsnark_online_verifier_strong_IC<EcPP>(impl_->pvk,
 			impl_->setup.circuit.PublicInput(mc + 1), m.impl->proof, m.impl->commitment, impl_->previous_commitment, mc);
-	if (ok) impl_->previous_commitment = m.impl->commitment;
+	if (ok) {  // a rejected proof leaves the chain where it was: counter and commitment
+		impl_->previous_commitment = m.impl->commitment;
+		++impl_->message_count;
+	}
 	return ok;
 }
 

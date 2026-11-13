@@ -459,7 +459,7 @@ private:
 inline void SingleThreadByDefault(char** argv) {
 	if (std::getenv("OMP_NUM_THREADS")) return;
 	setenv("OMP_NUM_THREADS", "1", 1);
-	execv(argv[0], argv);  // returns only on failure: keep going with OpenFHE's default
+	execvp(argv[0], argv);  // (searches PATH too) returns only on failure: keep going with OpenFHE's default
 	std::fprintf(stderr, "harness: could not re-execute %s with OMP_NUM_THREADS=1\n", argv[0]);
 }
 

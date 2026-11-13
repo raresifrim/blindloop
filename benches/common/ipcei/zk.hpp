@@ -93,7 +93,7 @@ private:
 };
 
 /// Central node: verifies one zone's proofs, round after round, against the previous
-/// commitment (a rejected proof does not advance the chain).
+/// commitment (a rejected proof advances neither the commitment nor the message counter).
 class AdscVerifier {
 public:
 	explicit AdscVerifier(const AdscSetup& setup);
