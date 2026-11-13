@@ -25,7 +25,7 @@
 #
 # Environment: CXX/CC (default: clang++ on macOS, g++ on Linux, the newest RVA23 g++ on
 # riscv64), ARM_CPU=cortex-a78 (big.LITTLE boards: one build per core type),
-# RISCV_MARCH, RVV_HEXL_DIR, SEAL_TAG, OPENFHE_TAG, OPENFHE_HEXL_TAG.
+# RISCV_MARCH, X86_MARCH (default native), RVV_HEXL_DIR, SEAL_TAG, OPENFHE_TAG, OPENFHE_HEXL_TAG.
 #   BUILD_TAG=name        a separate dependency set and bench dir, deps/<backend>-<name> and
 #                         build/<backend>-<name> (run.sh honours it too), for side-by-side
 #                         configurations, e.g. BUILD_TAG=gcc15 CXX=g++-15 RISCV_MARCH=rv64gcv

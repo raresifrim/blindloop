@@ -15,7 +15,8 @@
 #   DEPS_SUFFIX            - "-$ARM_CPU" when ARM_CPU is set (one dependency set per core type),
 #                            plus "-$BUILD_TAG" when BUILD_TAG is set (a separate set of
 #                            dependencies and benches, e.g. another compiler or -march)
-#   NATIVE_FLAG            - -mcpu=native (arm; -mcpu=$ARM_CPU if set) or -march=native (x86)
+#   NATIVE_FLAG            - -mcpu=native (arm; -mcpu=$ARM_CPU if set) or -march=native (x86;
+#                            -march=$X86_MARCH if set, e.g. X86_MARCH=x86-64-v3)
 #   BREW_PREFIX           - `brew --prefix` if Homebrew is present, else empty
 #   PREFIX_INCLUDE PREFIX_LIB - header/lib search roots for gmp etc.
 #   OPENSSL_ROOT_DIR      - passed to CMake / used for -lcrypto
@@ -78,7 +79,7 @@ case "$ARCH" in
     elif _cc_accepts_march rv64gcv;  then NATIVE_FLAG="-march=rv64gcv"
     else                                  NATIVE_FLAG="-march=rv64gc"
     fi ;;
-  *)             NATIVE_FLAG="-march=native" ;;
+  *)             NATIVE_FLAG="-march=${X86_MARCH:-native}" ;;
 esac
 
 if command -v nproc >/dev/null 2>&1; then
