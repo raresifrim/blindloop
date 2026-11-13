@@ -178,6 +178,18 @@ if(SEAL_LIB AND SEAL_INCLUDES)
   ipcei_bench(ckks_seal benches/ckks/seal_protocol.cpp)
   target_include_directories(ckks_seal PRIVATE ${SEAL_INCLUDES})
   target_link_libraries(ckks_seal PRIVATE ${SEAL_LIB} ${SEAL_HEXL_LIB})
+  # GCC 15 and 16 on x86-64 miscompile SEAL's complex DWT (seal/util/dwthandler.h: a header
+  # template, instantiated in this bench by CKKSEncoder::decode) when they vectorise the
+  # 4x-unrolled butterflies with FMA contraction on: the decoded slots are wrong (+1 reads
+  # 0.75, -1 reads -0.25; 0 of 13 rounds correct). Seen with Ubuntu 26.04's g++ 15.2.0 and
+  # g++-16 at -O2 and -O3 with any -march that has FMA; GCC 11, 13 and 14 on x86-64 and
+  # GCC 16 on AArch64 are not affected. No contraction in this bench from GCC 15 on, x86-64
+  # only; it touches the CKKS encode and decode FFTs alone.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15
+     AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    target_compile_options(ckks_seal PRIVATE -ffp-contract=off)
+    message(STATUS "ckks_seal: -ffp-contract=off (GCC ${CMAKE_CXX_COMPILER_VERSION} x86-64, SEAL DWT miscompile)")
+  endif()
   add_executable(ntt_seal benches/ntt/seal_ntt.cpp)
   set_target_properties(ntt_seal PROPERTIES CXX_STANDARD 17)
   target_include_directories(ntt_seal PRIVATE ${SEAL_INCLUDES})
