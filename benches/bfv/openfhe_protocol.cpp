@@ -199,17 +199,24 @@ struct Zt {
 class BitWriter {
 public:
 	explicit BitWriter(Bytes& out) : out_(out) {}
+	/// Room for `bytes` more bytes, so the Puts that follow append without reallocating.
+	void Reserve(size_t bytes) { out_.reserve(out_.size() + bytes); }
+	/// Appends the low `bits` (<= 64) bits of v. The stream is the same as writing it a
+	/// byte at a time, lowest bits first; whole 64-bit words leave the accumulator at once.
 	void Put(uint64_t v, int bits) {
 		acc_ |= (unsigned __int128)v << n_;
 		n_ += bits;
-		while (n_ >= 8) {
-			out_.push_back((uint8_t)acc_);
-			acc_ >>= 8;
-			n_ -= 8;
+		if (n_ >= 64) {
+			uint8_t w[8];
+			for (int i = 0; i < 8; ++i) w[i] = (uint8_t)((uint64_t)acc_ >> (8 * i));  // little-endian: one store
+			out_.insert(out_.end(), w, w + 8);
+			acc_ >>= 64;
+			n_ -= 64;
 		}
 	}
+	/// Writes what is left (fewer than 64 bits), padded with zero bits to a whole byte.
 	void Flush() {
-		if (n_ > 0) out_.push_back((uint8_t)acc_);
+		for (; n_ > 0; n_ -= 8, acc_ >>= 8) out_.push_back((uint8_t)acc_);
 		acc_ = 0;
 		n_ = 0;
 	}
@@ -223,18 +230,33 @@ private:
 class BitReader {
 public:
 	BitReader(const Bytes& in, size_t pos) : in_(in), pos_(pos) {}
+	/// The next `bits` (<= 64) bits. The accumulator is refilled a 64-bit word at a time
+	/// while the input has one, then byte by byte.
 	uint64_t Get(int bits) {
-		while (n_ < bits) {
-			if (pos_ >= in_.size()) throw std::runtime_error("truncated message");
-			acc_ |= (unsigned __int128)in_[pos_++] << n_;
-			n_ += 8;
+		if (n_ < bits) {
+			if (in_.size() - pos_ >= 8) {  // n_ < 64, so the word fits in the 128 bits
+				uint64_t w = 0;
+				for (int i = 0; i < 8; ++i) w |= (uint64_t)in_[pos_ + i] << (8 * i);  // little-endian: one load
+				acc_ |= (unsigned __int128)w << n_;
+				pos_ += 8;
+				n_ += 64;
+			} else {
+				while (n_ < bits) {
+					if (pos_ >= in_.size()) throw std::runtime_error("truncated message");
+					acc_ |= (unsigned __int128)in_[pos_++] << n_;
+					n_ += 8;
+				}
+			}
 		}
 		const uint64_t v = (uint64_t)(acc_ & (((unsigned __int128)1 << bits) - 1));
 		acc_ >>= bits;
 		n_ -= bits;
 		return v;
 	}
+	/// To the next byte boundary: drops the padding bits and gives back the whole bytes
+	/// read ahead, which belong to what follows.
 	void Align() {
+		pos_ -= (size_t)(n_ / 8);
 		acc_ = 0;
 		n_ = 0;
 	}
@@ -252,6 +274,7 @@ void PackResidues(const DCRTPoly& p, Bytes& out) {
 	for (const auto& tower : p.GetAllElements()) {
 		const int bits = BitLen(tower.GetModulus().ConvertToInt<uint64_t>() - 1);
 		const auto& v = tower.GetValues();
+		w.Reserve((v.GetLength() * (size_t)bits + 7) / 8);
 		for (size_t j = 0; j < v.GetLength(); ++j) w.Put(v[j].ConvertToInt<uint64_t>(), bits);
 		w.Flush();
 	}
@@ -982,6 +1005,7 @@ private:
 			const int bits = BitLen((q + (1ULL << drop) - 1) >> drop);  // largest rounded value
 			const uint64_t half = drop ? (1ULL << (drop - 1)) : 0;
 			const auto& v = tower.GetValues();
+			bw.Reserve((v.GetLength() * (size_t)bits + 7) / 8);
 			for (size_t j = 0; j < v.GetLength(); ++j) bw.Put((v[j].ConvertToInt<uint64_t>() + half) >> drop, bits);
 			bw.Flush();
 		}
