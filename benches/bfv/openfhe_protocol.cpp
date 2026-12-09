@@ -109,6 +109,8 @@
 #include <vector>
 
 #include "ciphertext-ser.h"
+#include "cryptocontext-ser.h"
+#include "key/key-ser.h"
 #include "openfhe.h"
 #include "scheme/bfvrns/bfvrns-cryptoparameters.h"
 #include "scheme/bfvrns/bfvrns-ser.h"
@@ -1087,10 +1089,18 @@ int main(int argc, char** argv) {
 	if (cfg.dnum > 0) p.SetNumLargeDigits(cfg.dnum);
 	if (cfg.scaling_bits > 0) p.SetScalingModSize(cfg.scaling_bits);
 	if (cfg.digit_size > 0) p.SetDigitSize(cfg.digit_size);
+	ipcei::mem::Setup setup;  // who holds what is provisioned here (mem.hpp, run.sh --mem)
+	setup.To(ipcei::mem::Common);
 	CryptoContext<DCRTPoly> cc = GenCryptoContext(p);
 	cc->Enable(PKE);
 	cc->Enable(KEYSWITCH);
 	cc->Enable(LEVELEDSHE);
+	if (ipcei::mem::Active()) {
+		// OpenFHE builds its NTT tables at first use: do that here, so that they count as part of
+		// the context of every node and not for the node that happens to run first
+		const auto discarded = cc->KeyGen();
+	}
+	setup.To(ipcei::mem::Other);
 
 	const uint32_t N = cc->GetRingDimension();
 	const int B = cfg.block();
@@ -1116,7 +1126,9 @@ int main(int argc, char** argv) {
 	Provisioning prov;
 	{
 		std::mt19937_64 rng(cfg.seed ^ 0x5eed5eedULL);
+		setup.To(ipcei::mem::EndZones);
 		prov.keys = cc->KeyGen();
+		setup.To(ipcei::mem::Central);
 		cc->EvalMultKeyGen(prov.keys.secretKey);
 		std::vector<int32_t> rot;
 		for (const auto& group : CentralNode::RotationGroups(cfg))
@@ -1130,12 +1142,27 @@ int main(int argc, char** argv) {
 		for (size_t i = 0; i < kMacKeyBytes; ++i) prov.mac_key[i] = (uint8_t)rng();
 	}
 
+	setup.To(ipcei::mem::Other);
 	ipcei::Recorder rec(opts.warmup);
+	{
+		ipcei::ByteCounter relin, rotation;
+		CryptoContextImpl<DCRTPoly>::SerializeEvalMultKey(relin, SerType::BINARY);
+		CryptoContextImpl<DCRTPoly>::SerializeEvalAutomorphismKey(rotation, SerType::BINARY);
+		rec.Size("relinearization key (central, serialized)", (double)relin.bytes());
+		rec.Size("rotation keys (central, serialized)", (double)rotation.bytes());
+	}
 	std::map<Zone, std::unique_ptr<zk::AdscSetup>> adsc_setup;
-	for (Zone z : ipcei::kEndZones) adsc_setup[z].reset(new zk::AdscSetup(z, zk::Encoding::Flags));
+	for (Zone z : ipcei::kEndZones) {
+		setup.To(ipcei::mem::Of(z));
+		adsc_setup[z].reset(new zk::AdscSetup(z, zk::Encoding::Flags));
+	}
+	setup.To(ipcei::mem::Passenger);
 	PassengerNode passenger(rec, cc, cfg, prov, *adsc_setup[Zone::Passenger]);
+	setup.To(ipcei::mem::Driver);
 	DriverNode driver(rec, cc, cfg, prov, *adsc_setup[Zone::Driver]);
+	setup.To(ipcei::mem::Ign);
 	IgnNode ign(rec, cc, cfg, prov, *adsc_setup[Zone::Ign]);
+	setup.To(ipcei::mem::Other);
 	EndZoneNode* const zones[] = {&passenger, &driver, &ign};
 	std::map<Zone, const zk::AdscSetup*> adsc_ptr;
 	std::map<Zone, Bytes> zone_keys;
@@ -1143,7 +1170,9 @@ int main(int argc, char** argv) {
 		adsc_ptr[z->zone()] = adsc_setup[z->zone()].get();
 		zone_keys[z->zone()] = z->SigningKey();
 	}
+	setup.To(ipcei::mem::Central);
 	CentralNode central(rec, cc, cfg, prov.keys.secretKey->GetKeyTag(), adsc_ptr, zone_keys);
+	setup.Done();
 
 	// ---- rounds: the warm-up draws from its own generator, so the measured rounds are
 	// exactly the scenario's cases (the first Rounds::kCases), then random inputs

@@ -27,7 +27,9 @@
 // Report prints the per-step breakdown, the zone totals, the critical path (the end
 // zones work in parallel: the slowest uplink, then the central node, then the
 // passenger's downlink) and the sequential sum, and writes the same numbers as JSON.
-// One-time setup (key generation, provisioning) is not reported.
+// One-time setup (key generation, provisioning) is not reported. With run.sh --mem the same
+// benches report the peak heap memory of each node instead (mem.hpp); those runs are not
+// used for times.
 #pragma once
 
 #include <fcntl.h>
@@ -46,6 +48,8 @@
 #include <utility>
 #include <vector>
 
+#include "ipcei/mem.hpp"
+
 namespace ipcei {
 
 enum class Zone { Passenger, Driver, Ign, Central };
@@ -61,6 +65,17 @@ inline const char* ZoneName(Zone z) {
 	}
 	return "?";
 }
+namespace mem {
+inline Tag Of(Zone z) {
+	return z == Zone::Passenger ? Passenger : z == Zone::Driver ? Driver : z == Zone::Ign ? Ign : Central;
+}
+/// The peak of zone z as a node of its own: the common context, the end zones' shared
+/// material (not for the central node) and the peak of its own bytes.
+inline long long NodePeak(Zone z) {
+	return Read(Common).peak + (z == Zone::Central ? 0 : Read(EndZones).peak) + Read(Of(z)).peak;
+}
+}  // namespace mem
+
 inline const char* PhaseName(Phase p) {
 	return p == Phase::Uplink ? "uplink" : p == Phase::Central ? "central" : "downlink";
 }
@@ -212,6 +227,27 @@ private:
 	std::vector<std::string> notes_;
 };
 
+/// An output stream that only counts what is written to it: the serialized size of a key
+/// without holding the serialization.
+class ByteCounter : public std::ostream {
+public:
+	ByteCounter() : std::ostream(&buf_) {}
+	size_t bytes() const { return buf_.n; }
+
+private:
+	struct Buf : std::streambuf {
+		size_t n = 0;
+		int_type overflow(int_type c) override {
+			++n;
+			return traits_type::not_eof(c);
+		}
+		std::streamsize xsputn(const char*, std::streamsize k) override {
+			n += (size_t)k;
+			return k;
+		}
+	} buf_;
+};
+
 /// Optional profiling of one node: with BLINDLOOP_PERF_CTL=<ctl fifo>,<ack fifo> (perf record
 /// --control fifo:<ctl>,<ack> -D -1 ...), perf counts only while a step of that node in a
 /// measured round runs; setup, warm-up and the other nodes stay out of the profile. The node
@@ -264,6 +300,7 @@ protected:
 	auto timed(const char* id, F&& f) -> decltype(f()) {
 		const bool prof = PerfControl::Get().active() && zone_ == PerfControl::Get().zone() && rec_.measuring();
 		if (prof) PerfControl::Get().Set(true);
+		mem::Scope mem_scope(mem::Of(zone_));  // the step's allocations belong to this node (mem.hpp)
 		struct Stop {
 			Recorder& r;
 			Zone z;
@@ -344,6 +381,18 @@ public:
 						w.wire_bytes, w.ms_100m, w.ms_1g);
 			}
 		}
+		if (mem::Active()) {
+			const double mb = 1.0 / (1024.0 * 1024.0);
+			std::fprintf(out, "\n  %-24s %12s %12s %12s\n", "peak heap memory, MiB", "own", "shared", "node");
+			for (Zone z : {Zone::Passenger, Zone::Driver, Zone::Ign, Zone::Central}) {
+				const long long node = mem::NodePeak(z), own = mem::Read(mem::Of(z)).peak;
+				std::fprintf(out, "  %-24s %12.2f %12.2f %12.2f\n", ZoneName(z), own * mb, (node - own) * mb, node * mb);
+			}
+			std::fprintf(out, "  shared = context %.2f MiB, + end zones' keys %.2f MiB for an end zone; "
+					"provisioner and harness %.2f MiB; process peak RSS %.2f MiB\n",
+					mem::Read(mem::Common).peak * mb, mem::Read(mem::EndZones).peak * mb,
+					mem::Read(mem::Other).peak * mb, mem::ProcessPeakRss() * mb);
+		}
 		for (const auto& n : rec_.notes()) std::fprintf(out, "  note: %s\n", n.c_str());
 	}
 
@@ -396,6 +445,19 @@ public:
 			f << (i ? ", " : "") << q(rec_.links()[i].first) << ": {\"bytes\": " << w.bytes << ", \"frames\": "
 			  << w.frames << ", \"wire_bytes\": " << w.wire_bytes << ", \"ms_100base_t1\": " << Recorder::Num(w.ms_100m)
 			  << ", \"ms_1000base_t1\": " << Recorder::Num(w.ms_1g) << "}";
+		}
+		if (mem::Active()) {
+			f << "},\n  \"memory_bytes\": {\"common\": " << mem::Read(mem::Common).peak << ", \"end_zones\": "
+			  << mem::Read(mem::EndZones).peak << ", \"other_peak\": " << mem::Read(mem::Other).peak
+			  << ", \"process_peak_rss\": " << mem::ProcessPeakRss() << ", \"nodes\": {";
+			bool first_node = true;
+			for (Zone z : {Zone::Passenger, Zone::Driver, Zone::Ign, Zone::Central}) {
+				const mem::Usage u = mem::Read(mem::Of(z));
+				f << (first_node ? "" : ", ") << q(ZoneName(z)) << ": {\"own_peak\": " << u.peak << ", \"own_live\": "
+				  << u.live << ", \"peak\": " << mem::NodePeak(z) << "}";
+				first_node = false;
+			}
+			f << "}";
 		}
 		f << "},\n  \"notes\": [";
 		for (size_t i = 0; i < rec_.notes().size(); ++i) f << (i ? ", " : "") << q(rec_.notes()[i]);

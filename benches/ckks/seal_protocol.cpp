@@ -82,6 +82,7 @@
 #include "ipcei/scenario.hpp"
 #include "ipcei/sig.hpp"
 #include "ipcei/zk.hpp"
+#include "ipcei/mem_seal.hpp"
 #include "seal/seal.h"
 #include "seal/util/ntt.h"
 
@@ -501,7 +502,11 @@ int main(int argc, char** argv) {
 	if (cfg.mac_k < 0 || cfg.mac_k > 16 || cfg.drop < 0 || cfg.drop >= cfg.q0_bits) return Usage();
 
 	// ---- provisioning (not reported)
+	ipcei::mem::Setup setup;  // who holds what is provisioned here (mem.hpp, run.sh --mem)
+	ipcei::SealPoolPerNode();
+	setup.To(ipcei::mem::Common);
 	Ckks ck(cfg);
+	setup.To(ipcei::mem::Other);  // the provisioner generates every key
 	if ((size_t)(ck::kLanesUsed * ck.B) > ck.slots) {
 		std::fprintf(stderr, "too many MAC instances for N = %zu\n", ck.N);
 		return 2;
@@ -521,11 +526,24 @@ int main(int argc, char** argv) {
 	}
 
 	ipcei::Recorder rec(opts.warmup);
+	rec.Size("relinearization key (central, serialized)", (double)eval_keys.relin.save_size(compr_mode_type::none));
+	rec.Size("Galois keys (central, serialized)", (double)eval_keys.galois.save_size(compr_mode_type::none));
+	setup.To(ipcei::mem::EndZones);
+	pv = Provisioning(pv);  // the end zones' copy
+	ipcei::SealHandOver(ck.context, eval_keys.relin, ipcei::mem::Central);
+	ipcei::SealHandOver(ck.context, eval_keys.galois, ipcei::mem::Central);
 	std::map<Zone, std::unique_ptr<zk::AdscSetup>> adsc_setup;
-	for (Zone z : ipcei::kEndZones) adsc_setup[z].reset(new zk::AdscSetup(z, zk::Encoding::Flags));
+	for (Zone z : ipcei::kEndZones) {
+		setup.To(ipcei::mem::Of(z));
+		adsc_setup[z].reset(new zk::AdscSetup(z, zk::Encoding::Flags));
+	}
+	setup.To(ipcei::mem::Passenger);
 	PassengerNode passenger(rec, ck, pv, *adsc_setup[Zone::Passenger], cfg.mac_tol);
+	setup.To(ipcei::mem::Driver);
 	DriverNode driver(rec, ck, pv, *adsc_setup[Zone::Driver]);
+	setup.To(ipcei::mem::Ign);
 	IgnNode ign(rec, ck, pv, *adsc_setup[Zone::Ign]);
+	setup.To(ipcei::mem::Other);
 	EndZoneNode* const zones[] = {&passenger, &driver, &ign};
 	std::map<Zone, const zk::AdscSetup*> adsc_ptr;
 	std::map<Zone, Bytes> zone_keys;
@@ -533,7 +551,9 @@ int main(int argc, char** argv) {
 		adsc_ptr[z->zone()] = adsc_setup[z->zone()].get();
 		zone_keys[z->zone()] = z->SigningKey();
 	}
+	setup.To(ipcei::mem::Central);
 	CentralNode central(rec, ck, cfg, std::move(eval_keys), adsc_ptr, zone_keys);
+	setup.Done();
 
 	// ---- rounds: the warm-up has its own generator, so the measured rounds are the cases
 	window::Rounds warm(~cfg.seed), cases;

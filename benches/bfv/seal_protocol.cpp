@@ -88,6 +88,7 @@
 #include "ipcei/scenario.hpp"
 #include "ipcei/sig.hpp"
 #include "ipcei/zk.hpp"
+#include "ipcei/mem_seal.hpp"
 #include "seal/seal.h"
 #include "seal/util/ntt.h"
 
@@ -728,16 +729,32 @@ int main(int argc, char** argv) {
 
 	// provisioning (not reported): parameters, the end zones' shared keys, evaluation keys,
 	// signature keys, the ADSC proving / verification keys of every zone
+	ipcei::mem::Setup setup;  // who holds what is provisioned here (mem.hpp, run.sh --mem)
+	ipcei::SealPoolPerNode();
+	setup.To(ipcei::mem::Common);
 	Bfv bfv(cfg);
+	setup.To(ipcei::mem::Other);  // the provisioner generates every key
 	KeyGenerator keygen(bfv.context);
 	EvalKeys eval_keys;
-	const Provisioning pv = Provision(bfv, keygen, eval_keys);
-	const zk::AdscSetup adsc_p(Zone::Passenger, zk::Encoding::Flags), adsc_d(Zone::Driver, zk::Encoding::Flags),
-		adsc_i(Zone::Ign, zk::Encoding::Flags);
+	Provisioning pv = Provision(bfv, keygen, eval_keys);
+	rec.Size("relinearization key (central, serialized)", (double)eval_keys.relin.save_size(compr_mode_type::none));
+	rec.Size("Galois keys (central, serialized)", (double)eval_keys.galois.save_size(compr_mode_type::none));
+	setup.To(ipcei::mem::EndZones);
+	pv = Provisioning(pv);  // the end zones' copy
+	ipcei::SealHandOver(bfv.context, eval_keys.relin, ipcei::mem::Central);
+	ipcei::SealHandOver(bfv.context, eval_keys.galois, ipcei::mem::Central);
+	setup.To(ipcei::mem::Passenger);
+	const zk::AdscSetup adsc_p(Zone::Passenger, zk::Encoding::Flags);
 	PassengerNode passenger(rec, bfv, pv, adsc_p);
+	setup.To(ipcei::mem::Driver);
+	const zk::AdscSetup adsc_d(Zone::Driver, zk::Encoding::Flags);
 	DriverNode driver(rec, bfv, pv, adsc_d);
+	setup.To(ipcei::mem::Ign);
+	const zk::AdscSetup adsc_i(Zone::Ign, zk::Encoding::Flags);
 	IgnNode ign(rec, bfv, pv, adsc_i);
+	setup.To(ipcei::mem::Central);
 	CentralNode central(rec, bfv, std::move(eval_keys), adsc_p, adsc_d, adsc_i);
+	setup.Done();
 	passenger.SetPeer(central.SigPublicKey());
 	central.SetPeer(Zone::Passenger, passenger.SigPublicKey());
 	central.SetPeer(Zone::Driver, driver.SigPublicKey());

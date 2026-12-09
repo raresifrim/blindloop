@@ -9,6 +9,7 @@
 #   ipcei_sig         Ed25519 uplink / downlink signatures (OpenSSL)
 #   ipcei_net         emulated Ethernet: lwIP (vendored third_party/lwip) for the end
 #                     zones, the OS's TCP stack for the central node
+#   blindloop_mem     per-node heap accounting for run.sh --mem (benches/common/mem, Linux)
 #   zk_selftest       checks every zone's proof and both signatures; times them
 #   bfv_seal, bfv_openfhe, ckks_seal, ckks_openfhe, tfhe_openfhe[_n32]
 #                     the protocol benches (window-lift scenario)
@@ -26,6 +27,14 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/benches/common/Platform.cmake)
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
+# ---------------------------------------------------------------- per-node memory accounting
+# benches/common/mem/preload.c: loaded with LD_PRELOAD by run.sh --mem only (Linux, glibc).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(blindloop_mem SHARED benches/common/mem/preload.c)
+  set_target_properties(blindloop_mem PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_compile_options(blindloop_mem PRIVATE -O2 -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-free)
+endif()
 
 # ---------------------------------------------------------------- ZK (vendored ADSC-SNARK)
 # The same options on every platform, so the ZK timings stay comparable: BN254,

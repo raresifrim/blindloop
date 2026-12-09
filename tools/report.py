@@ -110,6 +110,20 @@ def bench_table(name, backends, data):
     if base.get("sizes_bytes"):
         lines.append("")
         lines.append("Sizes: " + ", ".join(f"{k} {v:,.0f} B" for k, v in base["sizes_bytes"].items()) + ".")
+    if any(r.get("memory_bytes") for _, r in runs):
+        lines.append("")
+        lines.append("Peak heap memory of each node (run.sh --mem; MiB; node = its own peak + the context, "
+                     "+ the end zones' shared keys for an end zone):")
+        lines.append("")
+        lines.append("| backend | context | end zones' keys | " + " | ".join(ZONES) + " | whole process (RSS) |")
+        lines.append("|---|---|---|" + "---|" * (len(ZONES) + 1))
+        mib = lambda v: f"{v / 1048576:,.2f}"
+        for b, r in runs:
+            m = r.get("memory_bytes")
+            if m:
+                lines.append(f"| {b} | {mib(m['common'])} | {mib(m['end_zones'])} | " +
+                             " | ".join(mib(m["nodes"][z]["peak"]) for z in ZONES) +
+                             f" | {mib(m['process_peak_rss'])} |")
     if base.get("links"):
         lines.append("")
         lines.append("Links (TCP/IPv4 over switched Ethernet, modelled wire time, one switch hop):")

@@ -444,10 +444,15 @@ int main(int argc, char** argv) {
 		std::fprintf(stderr, "--paramset %s: not for %d-input gates\n", paramset.c_str(), cfg.arity);
 		return 2;
 	}
+	ipcei::mem::Setup setup;  // who holds what is provisioned here (mem.hpp, run.sh --mem)
+	setup.To(ipcei::mem::Common);
 	BinFHEContext cc;
 	cc.GenerateBinFHEContext(ps, GINX);
+	setup.To(ipcei::mem::EndZones);
 	LWEPrivateKey sk = cc.KeyGen();  // into the HSEs of the three end zones
+	setup.To(ipcei::mem::Central);
 	cc.BTKeyGen(sk);                 // bootstrapping and key-switching keys: central-node material
+	setup.To(ipcei::mem::Other);
 
 	LweShape shape;
 	{
@@ -458,18 +463,29 @@ int main(int argc, char** argv) {
 		while (shape.qbits < 64 && (uint64_t(1) << shape.qbits) < qq) ++shape.qbits;
 	}
 
-	const zk::AdscSetup adsc_p(Zone::Passenger, cfg.encoding());
-	const zk::AdscSetup adsc_d(Zone::Driver, cfg.encoding());
-	const zk::AdscSetup adsc_i(Zone::Ign, cfg.encoding());
-
 	ipcei::Recorder rec(opts.warmup);
+	setup.To(ipcei::mem::Passenger);
+	const zk::AdscSetup adsc_p(Zone::Passenger, cfg.encoding());
 	PassengerNode passenger(rec, cc, sk, shape, cfg, adsc_p, seed);
+	setup.To(ipcei::mem::Driver);
+	const zk::AdscSetup adsc_d(Zone::Driver, cfg.encoding());
 	DriverNode driver(rec, cc, sk, shape, cfg, adsc_d, seed);
+	setup.To(ipcei::mem::Ign);
+	const zk::AdscSetup adsc_i(Zone::Ign, cfg.encoding());
 	IgnNode ign(rec, cc, sk, shape, cfg, adsc_i, seed);
 	EndZone* const zones[3] = {&passenger, &driver, &ign};
 	const zk::AdscSetup* const setups[3] = {&adsc_p, &adsc_d, &adsc_i};
 	const Bytes* const zone_keys[3] = {&passenger.PublicKey(), &driver.PublicKey(), &ign.PublicKey()};
+	setup.To(ipcei::mem::Central);
 	CentralNode central(rec, cc, shape, cfg, setups, zone_keys);
+	setup.Done();
+	{
+		ipcei::ByteCounter bootstrap, keyswitch;
+		Serial::Serialize(cc.GetRefreshKey(), bootstrap, SerType::BINARY);
+		Serial::Serialize(cc.GetSwitchKey(), keyswitch, SerType::BINARY);
+		rec.Size("bootstrapping key (central, serialized)", (double)bootstrap.bytes());
+		rec.Size("key-switching key (central, serialized)", (double)keyswitch.bytes());
+	}
 
 	rec.Param("mode", cfg.flags ? "flags" : "stress");
 	rec.Param("paramset", paramset + " (GINX)");

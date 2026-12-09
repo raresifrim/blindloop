@@ -568,18 +568,24 @@ void Network::Describe(Recorder& rec) const {
 
 Network::~Network() = default;
 
+// Memory accounting (mem.hpp): the message is the sender's, the bytes received and what is
+// unpacked from them the receiver's.
 bool Network::Uplink(Recorder& rec, Zone z, Bytes& payload, Bytes& signature, size_t proof_bytes) {
+	mem::Scope sender(mem::Of(z));
 	const Bytes m = Pack(payload, signature, proof_bytes);
 	rec.Link(std::string("uplink ") + ZoneName(z), m.size());
 	if (!impl_) return true;
+	mem::Scope receiver(mem::Central);
 	Bytes got;
 	return impl_->Uplink(rec, z, m, got) && got == m && Unpack(got, payload, signature);
 }
 
 bool Network::Downlink(Recorder& rec, Bytes& payload, Bytes& signature) {
+	mem::Scope sender(mem::Central);
 	const Bytes m = Pack(payload, signature, 0);
 	rec.Link("downlink", m.size());
 	if (!impl_) return true;
+	mem::Scope receiver(mem::Passenger);
 	Bytes got;
 	return impl_->Downlink(rec, m, got) && got == m && Unpack(got, payload, signature);
 }

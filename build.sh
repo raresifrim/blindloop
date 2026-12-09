@@ -25,7 +25,8 @@
 #
 # Environment: CXX/CC (default: clang++ on macOS, g++ on Linux, the newest RVA23 g++ on
 # riscv64), ARM_CPU=cortex-a78 (big.LITTLE boards: one build per core type),
-# RISCV_MARCH, X86_MARCH (default native), RVV_HEXL_DIR, SEAL_TAG, OPENFHE_TAG, OPENFHE_HEXL_TAG.
+# RISCV_MARCH, X86_MARCH (default native), RVV_HEXL_DIR, SEAL_TAG, OPENFHE_TAG, OPENFHE_HEXL_TAG,
+# NTT_SMALL_SPAN_64 / _32 / _F64 (rvv-hexl's small-span NTT strategies, default: the library's).
 #   BUILD_TAG=name        a separate dependency set and bench dir, deps/<backend>-<name> and
 #                         build/<backend>-<name> (run.sh honours it too), for side-by-side
 #                         configurations, e.g. BUILD_TAG=gcc15 CXX=g++-15 RISCV_MARCH=rv64gcv
@@ -141,6 +142,12 @@ backend_paths() {
 			local rev
 			rev="$(git -C "$RVV_HEXL_DIR" log -1 --format='%h %s' 2>/dev/null || echo unknown)"
 			git -C "$RVV_HEXL_DIR" diff --quiet HEAD 2>/dev/null || rev="$rev (+ uncommitted changes)"
+			# rvv-hexl's small-span NTT strategy per kernel family, when not its default (its mk/config.mk)
+			local v ntt=""
+			for v in NTT_SMALL_SPAN_64 NTT_SMALL_SPAN_32 NTT_SMALL_SPAN_F64; do
+				[ -n "${!v:-}" ] && ntt="$ntt $v=${!v}"
+			done
+			rev="$rev${ntt:+ [$ntt ]}"
 			BACKEND_INFO="rvv-hexl $rev; SEAL v4.1.2, OpenFHE v1.5.1 + openfhe-hexl v1.5.1.0 (rvv-hexl patches)" ;;
 	esac
 }
@@ -160,7 +167,9 @@ build_deps() {
 			# OpenFHE's own unit tests and benchmarks are the heaviest part of that build
 			# (memory included) and the suite does not use them
 			local mk=(make --no-print-directory -C "$RVV_HEXL_DIR" ISA=$RVV_ISA CXX="$CXX" CC="${CC:-gcc}"
-				JOBS="$NPROC" WITH_RVV_HEXL=ON OPENFHE_UNITTESTS=OFF OPENFHE_BENCHMARKS=OFF)
+				JOBS="$NPROC" WITH_RVV_HEXL=ON OPENFHE_UNITTESTS=OFF OPENFHE_BENCHMARKS=OFF
+				NTT_SMALL_SPAN_64="${NTT_SMALL_SPAN_64:-}" NTT_SMALL_SPAN_32="${NTT_SMALL_SPAN_32:-}"
+				NTT_SMALL_SPAN_F64="${NTT_SMALL_SPAN_F64:-}")
 			echo "[rvv-hexl] SEAL ..."
 			"${mk[@]}" seal
 			echo "[rvv-hexl] OpenFHE n64 ..."
