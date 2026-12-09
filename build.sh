@@ -165,9 +165,10 @@ build_deps() {
 			# rvv-hexl's own targets: incremental, and each reinstalls rvv-hexl first so
 			# OpenFHE and SEAL pick up its current kernels. Same compiler as the benches.
 			# OpenFHE's own unit tests and benchmarks are the heaviest part of that build
-			# (memory included) and the suite does not use them
+			# (memory included) and the suite does not use them (OPENFHE_UNITTESTS=ON keeps
+			# the unit tests of an rvv-hexl tree that was built with them)
 			local mk=(make --no-print-directory -C "$RVV_HEXL_DIR" ISA=$RVV_ISA CXX="$CXX" CC="${CC:-gcc}"
-				JOBS="$NPROC" WITH_RVV_HEXL=ON OPENFHE_UNITTESTS=OFF OPENFHE_BENCHMARKS=OFF
+				JOBS="$NPROC" WITH_RVV_HEXL=ON OPENFHE_UNITTESTS="${OPENFHE_UNITTESTS:-OFF}" OPENFHE_BENCHMARKS=OFF
 				NTT_SMALL_SPAN_64="${NTT_SMALL_SPAN_64:-}" NTT_SMALL_SPAN_32="${NTT_SMALL_SPAN_32:-}"
 				NTT_SMALL_SPAN_F64="${NTT_SMALL_SPAN_F64:-}")
 			echo "[rvv-hexl] SEAL ..."
